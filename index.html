@@ -239,6 +239,8 @@
       let isDrawing = false;
       let hasSigned = false;
       let canvas, ctx;
+      let canvasRatio = 1;
+      let bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
 
       async function callApi(payload) {
         const res = await fetch(API_URL, {
@@ -334,17 +336,17 @@
 
       function initCanvas() {
         canvas = document.getElementById("sigCanvas");
-        const ratio = Math.max(window.devicePixelRatio || 1, 1);
+        canvasRatio = Math.max(window.devicePixelRatio || 1, 1);
         const rect = canvas.getBoundingClientRect();
-        canvas.width = rect.width * ratio;
-        canvas.height = rect.height * ratio;
+        canvas.width = rect.width * canvasRatio;
+        canvas.height = rect.height * canvasRatio;
 
         ctx = canvas.getContext("2d");
-        ctx.scale(ratio, ratio);
+        ctx.scale(canvasRatio, canvasRatio);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = "#111827";
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "#000000";
         clearSignature();
 
         if (!canvas.dataset.bound) {
@@ -361,12 +363,20 @@
         return { x: e.clientX - rect.left, y: e.clientY - rect.top };
       }
 
+      function recordPoint(pos) {
+        if (pos.x < bounds.minX) bounds.minX = pos.x;
+        if (pos.y < bounds.minY) bounds.minY = pos.y;
+        if (pos.x > bounds.maxX) bounds.maxX = pos.x;
+        if (pos.y > bounds.maxY) bounds.maxY = pos.y;
+      }
+
       function startDraw(e) {
         e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         isDrawing = true;
         hasSigned = true;
         const pos = getPos(e);
+        recordPoint(pos);
         ctx.beginPath();
         ctx.moveTo(pos.x, pos.y);
       }
@@ -375,6 +385,7 @@
         if (!isDrawing) return;
         e.preventDefault();
         const pos = getPos(e);
+        recordPoint(pos);
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
       }
@@ -392,6 +403,42 @@
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, rect.width, rect.height);
         hasSigned = false;
+        bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      }
+
+      function getCroppedSignatureDataUrl() {
+        const rect = canvas.getBoundingClientRect();
+        if (!isFinite(bounds.minX)) {
+          return canvas.toDataURL("image/png");
+        }
+
+        const pad = 10;
+        const x1 = Math.max(0, Math.floor(bounds.minX - pad));
+        const y1 = Math.max(0, Math.floor(bounds.minY - pad));
+        const x2 = Math.min(rect.width, Math.ceil(bounds.maxX + pad));
+        const y2 = Math.min(rect.height, Math.ceil(bounds.maxY + pad));
+
+        const cropW = Math.max(40, x2 - x1);
+        const cropH = Math.max(20, y2 - y1);
+
+        const out = document.createElement("canvas");
+        out.width = Math.round(cropW * canvasRatio);
+        out.height = Math.round(cropH * canvasRatio);
+        const outCtx = out.getContext("2d");
+        outCtx.fillStyle = "#ffffff";
+        outCtx.fillRect(0, 0, out.width, out.height);
+        outCtx.drawImage(
+          canvas,
+          Math.round(x1 * canvasRatio),
+          Math.round(y1 * canvasRatio),
+          Math.round(cropW * canvasRatio),
+          Math.round(cropH * canvasRatio),
+          0,
+          0,
+          out.width,
+          out.height
+        );
+        return out.toDataURL("image/png");
       }
 
       async function submitSig() {
@@ -405,7 +452,7 @@
         btn.textContent = "Submitting...";
 
         try {
-          const dataUrl = canvas.toDataURL("image/png");
+          const dataUrl = getCroppedSignatureDataUrl();
           const res = await callApi({
             action: "submit",
             matricNo: verifiedMatric,
