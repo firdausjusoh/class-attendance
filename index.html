@@ -21,7 +21,7 @@
       }
       .card {
         width: 100%;
-        max-width: 460px;
+        max-width: 480px;
         background: #ffffff;
         border-radius: 16px;
         padding: 24px;
@@ -99,7 +99,7 @@
         border: 1.5px solid #86efac;
         border-radius: 10px;
         padding: 12px 14px;
-        margin: 0 0 16px;
+        margin: 0 0 14px;
       }
       .student-name {
         font-size: 1.05rem;
@@ -110,6 +110,69 @@
         font-size: 0.85rem;
         color: #15803d;
         margin-top: 2px;
+      }
+      /* Multi-week checklist */
+      .week-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 185px;
+        overflow-y: auto;
+        margin-bottom: 14px;
+        padding-right: 2px;
+      }
+      .week-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 11px;
+        border-radius: 9px;
+        border: 1.5px solid #e5e7eb;
+        font-size: 0.86rem;
+        background: #ffffff;
+      }
+      .week-item.open {
+        cursor: pointer;
+      }
+      .week-item.open:hover {
+        border-color: #93c5fd;
+      }
+      .week-item.active {
+        border-color: #2563eb;
+        background: #eff6ff;
+        font-weight: 600;
+      }
+      .week-item.signed {
+        background: #f0fdf4;
+        border-color: #bbf7d0;
+        color: #166534;
+      }
+      .week-item.locked {
+        background: #fef2f2;
+        border-color: #fecaca;
+        color: #991b1b;
+      }
+      .week-pill {
+        font-size: 0.75rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        margin-left: 8px;
+      }
+      .pill-active { background: #2563eb; color: #fff; }
+      .pill-open { background: #e5e7eb; color: #374151; }
+      .pill-signed { background: #dcfce7; color: #166534; }
+      .pill-locked { background: #fee2e2; color: #991b1b; }
+      .active-week-banner {
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        color: #1e40af;
+        border-radius: 9px;
+        padding: 9px 12px;
+        font-size: 0.88rem;
+        font-weight: 700;
+        margin-bottom: 10px;
       }
       .sig-wrapper {
         border: 2px dashed #9ca3af;
@@ -148,6 +211,16 @@
         color: #166534;
         border: 1px solid #bbf7d0;
         text-align: center;
+      }
+      .toast-ok {
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+        border-radius: 9px;
+        padding: 9px 12px;
+        font-size: 0.86rem;
+        font-weight: 600;
+        margin-bottom: 10px;
       }
       .loading {
         text-align: center;
@@ -193,7 +266,7 @@
       <!-- Step 1: Lookup Matric Number -->
       <div id="step-lookup" class="hidden">
         <label for="matricInput">Matric / Student ID Number</label>
-        <input type="text" id="matricInput" placeholder="e.g. A123456" autocomplete="off" />
+        <input type="text" id="matricInput" placeholder="e.g. 091109" autocomplete="off" />
         <button id="verifyBtn" class="btn btn-primary" onclick="verifyId()">Verify ID</button>
       </div>
 
@@ -204,16 +277,28 @@
           <div class="student-id" id="displayId"></div>
         </div>
 
-        <label>Sign in the box below using your finger:</label>
-        <div class="sig-wrapper">
-          <canvas id="sigCanvas"></canvas>
-        </div>
-        <div class="hint">Draw your signature above, then tap Submit</div>
+        <div id="toastOk" class="toast-ok hidden"></div>
 
-        <div class="row-btns">
-          <button type="button" class="btn btn-secondary" onclick="clearSignature()">Clear</button>
-          <button type="button" id="submitBtn" class="btn btn-primary" onclick="submitSig()">Submit</button>
+        <!-- Multi-week checklist (only shown in multi-week mode) -->
+        <div id="multiWeekBox" class="hidden">
+          <label id="multiWeekHeading">Your Attendance Weeks (tap any open week):</label>
+          <div id="weekList" class="week-list"></div>
         </div>
+
+        <div id="sigSection">
+          <div id="activeWeekBanner" class="active-week-banner hidden"></div>
+          <label>Sign in the box below using your finger:</label>
+          <div class="sig-wrapper">
+            <canvas id="sigCanvas"></canvas>
+          </div>
+          <div class="hint">Draw your signature above, then tap Submit</div>
+
+          <div class="row-btns">
+            <button type="button" class="btn btn-secondary" onclick="clearSignature()">Clear</button>
+            <button type="button" id="submitBtn" class="btn btn-primary" onclick="submitSig()">Submit</button>
+          </div>
+        </div>
+
         <button type="button" class="btn btn-secondary" onclick="resetToLookup()">Not you? Change ID</button>
       </div>
 
@@ -236,6 +321,12 @@
       const API_URL = "https://script.google.com/macros/s/" + encodeURIComponent(DEPLOYMENT_ID) + "/exec";
 
       let verifiedMatric = "";
+      let verifiedName = "";
+      let sessionMode = "single"; // "single" or "multi"
+      let multiWeeks = [];        // [{ week, label, status: "open"|"signed"|"locked", mark }]
+      let selectedWeek = "";
+      let signedInThisVisit = [];
+
       let isDrawing = false;
       let hasSigned = false;
       let canvas, ctx;
@@ -275,6 +366,17 @@
         }
       }
 
+      function showToast(msg) {
+        const el = document.getElementById("toastOk");
+        if (!msg) {
+          el.classList.add("hidden");
+          el.textContent = "";
+        } else {
+          el.textContent = msg;
+          el.classList.remove("hidden");
+        }
+      }
+
       async function initSession() {
         try {
           const res = await callApi({ action: "status", token: TOKEN });
@@ -293,6 +395,7 @@
             return;
           }
 
+          sessionMode = res.mode || "single";
           document.getElementById("step-lookup").classList.remove("hidden");
         } catch (err) {
           document.getElementById("step-loading").classList.add("hidden");
@@ -306,6 +409,7 @@
 
       async function verifyId() {
         showError("");
+        showToast("");
         const input = document.getElementById("matricInput").value.trim();
         if (!input) {
           showError("Please enter your Matric / Student ID number.");
@@ -321,12 +425,37 @@
             showError(res.message);
             return;
           }
+
           verifiedMatric = res.matricNo;
+          verifiedName = res.name;
+          sessionMode = res.mode || "single";
+          signedInThisVisit = [];
+
           document.getElementById("displayName").textContent = res.name;
           document.getElementById("displayId").textContent = "ID: " + res.matricNo;
           document.getElementById("step-lookup").classList.add("hidden");
           document.getElementById("step-sign").classList.remove("hidden");
-          initCanvas();
+
+          if (sessionMode === "multi") {
+            multiWeeks = res.weeks || [];
+            document.getElementById("multiWeekBox").classList.remove("hidden");
+            const firstOpen = multiWeeks.find(function (w) { return w.status === "open"; });
+            selectedWeek = firstOpen ? firstOpen.week : "";
+            renderMultiWeeks();
+            if (selectedWeek) {
+              document.getElementById("sigSection").classList.remove("hidden");
+              initCanvas();
+            } else {
+              document.getElementById("sigSection").classList.add("hidden");
+              showToast("All open weeks are already signed or marked for your ID!");
+            }
+          } else {
+            selectedWeek = "";
+            document.getElementById("multiWeekBox").classList.add("hidden");
+            document.getElementById("activeWeekBanner").classList.add("hidden");
+            document.getElementById("sigSection").classList.remove("hidden");
+            initCanvas();
+          }
         } catch (err) {
           showError("Connection error: " + err.message);
         } finally {
@@ -335,9 +464,67 @@
         }
       }
 
+      function renderMultiWeeks() {
+        const list = document.getElementById("weekList");
+        const remaining = multiWeeks.filter(function (w) { return w.status === "open"; }).length;
+        document.getElementById("multiWeekHeading").textContent =
+          remaining > 0
+            ? "Select a week to sign (" + remaining + " remaining):"
+            : "All open weeks completed:";
+
+        list.innerHTML = multiWeeks
+          .map(function (w) {
+            let cls = "week-item " + w.status;
+            let pill = "";
+            let clickAttr = "";
+
+            if (w.status === "open") {
+              if (w.week === selectedWeek) {
+                cls += " active";
+                pill = '<span class="week-pill pill-active">Signing Now</span>';
+              } else {
+                pill = '<span class="week-pill pill-open">Sign</span>';
+              }
+              clickAttr = ' onclick="selectWeek(\'' + escapeHtml(w.week) + '\')"';
+            } else if (w.status === "signed") {
+              pill = '<span class="week-pill pill-signed">✓ Signed</span>';
+            } else {
+              pill = '<span class="week-pill pill-locked">' + escapeHtml(w.mark || "Marked") + "</span>";
+            }
+
+            return (
+              '<div class="' + cls + '"' + clickAttr + ">" +
+                "<span>" + escapeHtml(w.label) + "</span>" +
+                pill +
+              "</div>"
+            );
+          })
+          .join("");
+
+        const activeObj = multiWeeks.find(function (w) { return w.week === selectedWeek; });
+        const banner = document.getElementById("activeWeekBanner");
+        if (activeObj) {
+          banner.textContent = "✍️ Signing for: " + activeObj.label;
+          banner.classList.remove("hidden");
+        } else {
+          banner.classList.add("hidden");
+        }
+      }
+
+      function selectWeek(wk) {
+        showError("");
+        selectedWeek = wk;
+        renderMultiWeeks();
+        clearSignature();
+      }
+
       function resetToLookup() {
         showError("");
+        showToast("");
         verifiedMatric = "";
+        verifiedName = "";
+        selectedWeek = "";
+        multiWeeks = [];
         document.getElementById("step-sign").classList.add("hidden");
         document.getElementById("step-lookup").classList.remove("hidden");
       }
@@ -519,26 +706,54 @@
 
         try {
           const dataUrl = getCroppedSignatureDataUrl();
-          const res = await callApi({
+          const payload = {
             action: "submit",
             matricNo: verifiedMatric,
             signatureDataUrl: dataUrl,
             token: TOKEN,
-          });
+          };
+          if (sessionMode === "multi") {
+            payload.week = selectedWeek;
+          }
+
+          const res = await callApi(payload);
           if (!res.ok) {
             showError(res.message);
             return;
           }
-          document.getElementById("step-sign").classList.add("hidden");
-          document.getElementById("step-done").classList.remove("hidden");
-          document.getElementById("doneDetails").innerHTML =
-            "<strong>" +
-            escapeHtml(res.name) +
-            "</strong> (" +
-            escapeHtml(res.matricNo) +
-            ")<br><span style='font-size:0.85rem;'>Recorded at " +
-            escapeHtml(res.timestamp) +
-            "</span>";
+
+          if (sessionMode === "multi") {
+            const doneWk = multiWeeks.find(function (w) { return w.week === selectedWeek; });
+            if (doneWk) {
+              doneWk.status = "signed";
+              signedInThisVisit.push(doneWk.label);
+            }
+
+            const nextOpen = multiWeeks.find(function (w) { return w.status === "open"; });
+            if (nextOpen) {
+              selectedWeek = nextOpen.week;
+              renderMultiWeeks();
+              clearSignature();
+              showToast("✅ Saved " + (doneWk ? "Week " + doneWk.week : "") + "! Next up: Week " + nextOpen.week + ".");
+            } else {
+              document.getElementById("step-sign").classList.add("hidden");
+              document.getElementById("step-done").classList.remove("hidden");
+              document.getElementById("doneDetails").innerHTML =
+                "<strong>" + escapeHtml(verifiedName) + "</strong> (" + escapeHtml(verifiedMatric) + ")<br>" +
+                "<div style='margin-top:8px; font-size:0.86rem;'>All open weeks signed (" + signedInThisVisit.length + " recorded).</div>";
+            }
+          } else {
+            document.getElementById("step-sign").classList.add("hidden");
+            document.getElementById("step-done").classList.remove("hidden");
+            document.getElementById("doneDetails").innerHTML =
+              "<strong>" +
+              escapeHtml(res.name) +
+              "</strong> (" +
+              escapeHtml(res.matricNo) +
+              ")<br><span style='font-size:0.85rem;'>Recorded at " +
+              escapeHtml(res.timestamp) +
+              "</span>";
+          }
         } catch (err) {
           showError("Submission failed: " + err.message);
         } finally {
