@@ -270,6 +270,21 @@
         <button id="verifyBtn" class="btn btn-primary" onclick="verifyId()">Verify ID</button>
       </div>
 
+      <!-- Step 1b: Register New Student (only when Allow New Students = YES) -->
+      <div id="step-register" class="hidden">
+        <div class="alert" style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; margin:0 0 14px;">
+          Your Matric ID was not found in the roster yet. Register your details below to be added to the class attendance list:
+        </div>
+        <label for="regMatricInput">Matric / Student ID Number</label>
+        <input type="text" id="regMatricInput" placeholder="e.g. 091109" autocomplete="off" style="margin-bottom:12px;" />
+        <label for="regNameInput">Full Name (as per Student Card)</label>
+        <input type="text" id="regNameInput" placeholder="e.g. MUHAMMAD ALI BIN ABU" autocomplete="off" />
+        <div class="row-btns">
+          <button type="button" class="btn btn-secondary" onclick="cancelRegister()">Back</button>
+          <button type="button" id="registerBtn" class="btn btn-primary" onclick="registerNewStudent()">Register &amp; Continue</button>
+        </div>
+      </div>
+
       <!-- Step 2: Confirm Name & Sign -->
       <div id="step-sign" class="hidden">
         <div class="student-box">
@@ -407,6 +422,40 @@
         }
       }
 
+      function enterSignStep(res) {
+        verifiedMatric = res.matricNo;
+        verifiedName = res.name;
+        sessionMode = res.mode || "single";
+        signedInThisVisit = [];
+
+        document.getElementById("displayName").textContent = res.name;
+        document.getElementById("displayId").textContent = "ID: " + res.matricNo;
+        document.getElementById("step-lookup").classList.add("hidden");
+        document.getElementById("step-register").classList.add("hidden");
+        document.getElementById("step-sign").classList.remove("hidden");
+
+        if (sessionMode === "multi") {
+          multiWeeks = res.weeks || [];
+          document.getElementById("multiWeekBox").classList.remove("hidden");
+          const firstOpen = multiWeeks.find(function (w) { return w.status === "open"; });
+          selectedWeek = firstOpen ? firstOpen.week : "";
+          renderMultiWeeks();
+          if (selectedWeek) {
+            document.getElementById("sigSection").classList.remove("hidden");
+            initCanvas();
+          } else {
+            document.getElementById("sigSection").classList.add("hidden");
+            showToast("All open weeks are already signed or marked for your ID!");
+          }
+        } else {
+          selectedWeek = "";
+          document.getElementById("multiWeekBox").classList.add("hidden");
+          document.getElementById("activeWeekBanner").classList.add("hidden");
+          document.getElementById("sigSection").classList.remove("hidden");
+          initCanvas();
+        }
+      }
+
       async function verifyId() {
         showError("");
         showToast("");
@@ -422,45 +471,68 @@
         try {
           const res = await callApi({ action: "lookup", matricNo: input, token: TOKEN });
           if (!res.ok) {
+            if (res.allowRegister) {
+              document.getElementById("regMatricInput").value = res.matricNo || input.toUpperCase();
+              document.getElementById("regNameInput").value = "";
+              document.getElementById("step-lookup").classList.add("hidden");
+              document.getElementById("step-register").classList.remove("hidden");
+              document.getElementById("regNameInput").focus();
+              return;
+            }
             showError(res.message);
             return;
           }
 
-          verifiedMatric = res.matricNo;
-          verifiedName = res.name;
-          sessionMode = res.mode || "single";
-          signedInThisVisit = [];
-
-          document.getElementById("displayName").textContent = res.name;
-          document.getElementById("displayId").textContent = "ID: " + res.matricNo;
-          document.getElementById("step-lookup").classList.add("hidden");
-          document.getElementById("step-sign").classList.remove("hidden");
-
-          if (sessionMode === "multi") {
-            multiWeeks = res.weeks || [];
-            document.getElementById("multiWeekBox").classList.remove("hidden");
-            const firstOpen = multiWeeks.find(function (w) { return w.status === "open"; });
-            selectedWeek = firstOpen ? firstOpen.week : "";
-            renderMultiWeeks();
-            if (selectedWeek) {
-              document.getElementById("sigSection").classList.remove("hidden");
-              initCanvas();
-            } else {
-              document.getElementById("sigSection").classList.add("hidden");
-              showToast("All open weeks are already signed or marked for your ID!");
-            }
-          } else {
-            selectedWeek = "";
-            document.getElementById("multiWeekBox").classList.add("hidden");
-            document.getElementById("activeWeekBanner").classList.add("hidden");
-            document.getElementById("sigSection").classList.remove("hidden");
-            initCanvas();
-          }
+          enterSignStep(res);
         } catch (err) {
           showError("Connection error: " + err.message);
         } finally {
           btn.disabled = false;
           btn.textContent = "Verify ID";
+        }
+      }
+
+      function cancelRegister() {
+        showError("");
+        document.getElementById("step-register").classList.add("hidden");
+        document.getElementById("step-lookup").classList.remove("hidden");
+      }
+
+      async function registerNewStudent() {
+        showError("");
+        const matric = document.getElementById("regMatricInput").value.trim();
+        const fullName = document.getElementById("regNameInput").value.trim();
+        if (!matric) {
+          showError("Please enter your Matric / Student ID number.");
+          return;
+        }
+        if (!fullName || fullName.length < 2) {
+          showError("Please enter your full name.");
+          return;
+        }
+
+        const btn = document.getElementById("registerBtn");
+        btn.disabled = true;
+        btn.textContent = "Registering...";
+
+        try {
+          const res = await callApi({
+            action: "register",
+            matricNo: matric,
+            name: fullName,
+            token: TOKEN,
+          });
+          if (!res.ok) {
+            showError(res.message);
+            return;
+          }
+          enterSignStep(res);
+          showToast("✅ Registered! You can now draw your signature below.");
+        } catch (err) {
+          showError("Registration failed: " + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Register & Continue";
         }
       }
 
